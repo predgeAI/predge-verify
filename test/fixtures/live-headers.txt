@@ -1,0 +1,22 @@
+HTTP/2 200 
+access-control-allow-headers: content-type, x-predge-key, x-payment, payment-signature
+access-control-allow-methods: GET, POST, PUT, OPTIONS
+access-control-allow-origin: *
+access-control-expose-headers: payment-required, payment-response, x-payment-response, retry-after, x-predge-quota-limit, x-predge-quota-used, x-predge-quota-remaining, x-predge-quota-reset, x-predge-quota-warning, x-predge-pilot, x-predge-desk-estimates, x-predge-body-signature, x-predge-body-sha256
+access-control-max-age: 86400
+cache-control: public, max-age=60
+content-type: application/json; charset=utf-8
+date: Thu, 22 Oct 2026 23:39:37 GMT
+etag: W/"3ac3-Bmg4H1ghnftWXZZkXgo/Aw295jM"
+ratelimit: "60-in-1min"; r=57; t=18
+ratelimit-policy: "60-in-1min"; q=60; w=60; pk=:ZDZmMjdkMzgzNjc3:
+server: railway-hikari
+strict-transport-security: max-age=63072000; includeSubDomains
+x-predge-body-sha256: f7a111d8f8a463901d0b9eeb3065a6542a997f361088cac0f6b2a833a1876a93
+x-predge-body-signature: kid=3b6551a6439b9bda; alg=ed25519; sig=f217b92a6806a44b4c446b71b89cc907ed60a86fd63e8e357c356d5a453b5ccf16ec42a78bc40966d16ffe6cb845b1b1a7a3b9ca6f3fb09508837cfdf181610f
+x-railway-request-id: b-cTOOb8Qv2ZAPC_jq4OvQ
+content-length: 15043
+x-hikari-trace: cdg1.8vsn
+x-railway-edge: cdg1
+vary: accept-encoding
+
