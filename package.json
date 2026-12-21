@@ -1,7 +1,7 @@
 {
   "name": "predge-verify",
-  "version": "0.1.0",
-  "description": "Offline verifier for Predge signed records (predge-attest-v1, ed25519). Node and browser, zero runtime dependencies.",
+  "version": "0.2.0",
+  "description": "Offline verifier for Predge signed records (predge-attest-v1 and predge-attest-v2, ed25519). Node and browser, zero runtime dependencies.",
   "license": "Apache-2.0",
   "type": "module",
   "main": "dist/src/node.js",

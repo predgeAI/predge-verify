@@ -1,5 +1,5 @@
 /**
- * Runtime-independent verifier for Predge signed records (predge-attest-v1).
+ * Runtime-independent verifier for Predge signed records (predge-attest-v1 and predge-attest-v2).
  * Crypto is injected, so the same logic runs on node:crypto and on WebCrypto.
  */
 
@@ -52,12 +52,17 @@ export interface VerifyOptions {
 }
 
 export const DEFAULT_KEYS_URL = "https://api.predge.io/.well-known/predge-keys.json";
-const BODY_PREFIX = "predge-body-v1\n";
+
+/** Signature schemes, named by the envelope `version`. The version is read, never guessed. */
+export const ATTEST_V1 = "predge-attest-v1";
+export const ATTEST_V2 = "predge-attest-v2";
+const BODY_V1 = "predge-body-v1";
+const BODY_V2 = "predge-body-v2";
 const HEX = /^[0-9a-f]+$/;
 
 const enc = new TextEncoder();
 
-/** Canonical JSON, predge-attest-v1 section 2 (subset of RFC 8785). */
+/** Canonical JSON, section 2 of the spec, same for both versions (subset of RFC 8785). */
 export function canonicalJson(v: unknown): string {
   if (v === null || typeof v !== "object") return JSON.stringify(v);
   if (Array.isArray(v)) return `[${v.map(canonicalJson).join(",")}]`;
@@ -70,14 +75,32 @@ export function canonicalJson(v: unknown): string {
   return `{${parts.join(",")}}`;
 }
 
-export function parseBodySignature(header: string): { kid: string; alg: string; sig: string } | null {
+/** The message a payload or envelope signature covers: v1 the canonical text itself, v2 its sha256 under a domain prefix. */
+async function attestMessage(backend: Backend, version: string, canonical: string): Promise<Uint8Array> {
+  const bytes = enc.encode(canonical);
+  return version === ATTEST_V2 ? enc.encode(`${ATTEST_V2}\n${await backend.sha256Hex(bytes)}`) : bytes;
+}
+
+/** The message a detached body signature covers. */
+async function bodyMessage(backend: Backend, v: 1 | 2, body: Uint8Array): Promise<Uint8Array> {
+  if (v === 2) return enc.encode(`${BODY_V2}\n${await backend.sha256Hex(body)}`);
+  const prefix = enc.encode(`${BODY_V1}\n`);
+  const msg = new Uint8Array(prefix.length + body.length);
+  msg.set(prefix, 0);
+  msg.set(body, prefix.length);
+  return msg;
+}
+
+/** Parse an `x-predge-body-signature` value: v1 has no `v`, v2 has `v=2`. null when malformed or of an unknown version. */
+export function parseBodySignature(header: string): { kid: string; alg: string; sig: string; v: 1 | 2 } | null {
   const m: Record<string, string> = {};
   for (const part of header.split(";")) {
     const i = part.indexOf("=");
     if (i > 0) m[part.slice(0, i).trim()] = part.slice(i + 1).trim();
   }
-  if (!m.kid || !m.sig) return null;
-  return { kid: m.kid, alg: m.alg ?? "ed25519", sig: m.sig };
+  if (!hex(m.kid, 8) || !hex(m.sig, 64)) return null;
+  if (m.v !== undefined && m.v !== "1" && m.v !== "2") return null;
+  return { kid: m.kid, alg: m.alg ?? "ed25519", sig: m.sig, v: m.v === "2" ? 2 : 1 };
 }
 
 function isObj(x: unknown): x is Record<string, unknown> {
@@ -140,10 +163,13 @@ export async function verifyWith(
   }
   add("envelope_shape", true);
   const kid = typeof env.kid === "string" ? env.kid : public_key.slice(0, 16);
-  if (env.version !== undefined && env.version !== "predge-attest-v1") {
-    add("version", false, `unsupported version ${String(env.version)}`);
+  // An envelope without a version field is read as v1, as before v2 existed.
+  const version = env.version === undefined ? ATTEST_V1 : env.version;
+  if (version !== ATTEST_V1 && version !== ATTEST_V2) {
+    add("version", false, `unsupported version ${String(version)}`);
     return done("malformed", kid);
   }
+  add("version", true, version);
 
   // Key set
   let keys = keyList(opts.keys);
@@ -169,7 +195,7 @@ export async function verifyWith(
   const bodySig = opts.bodySignature !== undefined ? parseBodySignature(opts.bodySignature) : null;
   let bodyEntry: KeyEntry | undefined;
   if (opts.bodySignature !== undefined && opts.body) {
-    if (!bodySig || !hex(bodySig.sig, 64) || bodySig.alg !== "ed25519") {
+    if (!bodySig || bodySig.alg !== "ed25519") {
       add("body_signature_format", false, "unparseable x-predge-body-signature");
       return done("malformed", kid);
     }
@@ -218,16 +244,16 @@ export async function verifyWith(
     else fail("content_hash", "sha256(canonical) differs from content_hash");
   }
 
-  // 3. ed25519 over canonical
-  if (await backend.ed25519Verify(public_key, canonBytes, signature)) add("signature", true);
-  else fail("signature", "ed25519 signature over canonical does not verify");
+  // 3. ed25519 over the message the stated version defines
+  if (await backend.ed25519Verify(public_key, await attestMessage(backend, version, canonical), signature)) add("signature", true);
+  else fail("signature", `ed25519 signature does not verify as ${version}`);
 
   // 4. whole-envelope signature
   if (env.envelope_signature !== undefined) {
     if (!hex(env.envelope_signature, 64)) fail("envelope_signature", "not 64-byte hex");
     else {
       const { envelope_signature, ...rest } = env;
-      const ok = await backend.ed25519Verify(public_key, enc.encode(canonicalJson(rest)), envelope_signature as string);
+      const ok = await backend.ed25519Verify(public_key, await attestMessage(backend, version, canonicalJson(rest)), envelope_signature as string);
       if (ok) add("envelope_signature", true);
       else fail("envelope_signature", "signature over the envelope (annotations included) does not verify");
     }
@@ -240,12 +266,9 @@ export async function verifyWith(
     else fail("body_sha256", "sha256(body) differs from x-predge-body-sha256");
   }
   if (opts.body && bodySig && bodyEntry) {
-    const prefix = enc.encode(BODY_PREFIX);
-    const msg = new Uint8Array(prefix.length + opts.body.length);
-    msg.set(prefix, 0);
-    msg.set(opts.body, prefix.length);
-    if (await backend.ed25519Verify(bodyEntry.public_key, msg, bodySig.sig)) add("body_signature", true, `kid ${bodySig.kid}`);
-    else fail("body_signature", "detached signature over predge-body-v1 + raw body does not verify");
+    const msg = await bodyMessage(backend, bodySig.v, opts.body);
+    if (await backend.ed25519Verify(bodyEntry.public_key, msg, bodySig.sig)) add("body_signature", true, `kid ${bodySig.kid}, v${bodySig.v}`);
+    else fail("body_signature", `detached body signature does not verify as ${bodySig.v === 2 ? BODY_V2 : BODY_V1}`);
   }
 
   return done(bad ? "invalid_signature" : "authentic", kid);
