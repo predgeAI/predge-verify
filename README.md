@@ -4,8 +4,10 @@ Verify Predge signed records **offline**: no call to the issuer, no account, no 
 
 ```
 $ npx predge-verify record.json --keys predge-keys.json
-AUTHENTIC  kid=3b6551a6439b9bda  10/10 checks passed
+AUTHENTIC  kid=998912866a4361a5  9/9 checks passed
 ```
+
+Reads both signature versions, `predge-attest-v1` and `predge-attest-v2` (what the live API has signed with since 26 November 2026).
 
 Origin: built during the Amazon Developer Hackathon as the verifier used by [predge-alexa-mcp](https://github.com/predgeAI/predge-alexa-mcp).
 
@@ -59,9 +61,19 @@ const result = await verifyRecord(record, {
 | `key_revoked` | the signing key is listed as revoked (checked first, timestamp ignored) |
 | `invalid_signature` | the payload, hash or a signature does not verify (tampering) |
 | `unknown_key` | the kid is not in the key set (or the key set could not be loaded) |
-| `malformed` | not a `predge-attest-v1` envelope |
+| `malformed` | not a Predge envelope, or a signature version this library does not know |
 
-Checks, in order: key set and key status (`active`/`retired` pass, `revoked` fails); the envelope key matches the key set; `C(payload) == canonical` (canonical JSON, a subset of RFC 8785); `sha256(canonical) == content_hash`; ed25519 `signature` over `canonical`; `envelope_signature` over the whole envelope when present (so `kind`/`data_basis` cannot be swapped); and, if you pass the body, `sha256(body)` and the detached signature over `"predge-body-v1\n" + raw body`. Retired keys still verify older records.
+Checks, in order: the envelope `version`; key set and key status (`active`/`retired` pass, `revoked` fails); the envelope key matches the key set; `C(payload) == canonical` (canonical JSON, a subset of RFC 8785); `sha256(canonical) == content_hash`; ed25519 `signature`; `envelope_signature` over the whole envelope when present (so `kind`/`data_basis` cannot be swapped); and, if you pass the body, `sha256(body)` and the detached body signature. Retired keys still verify older records.
+
+What each ed25519 signature covers:
+
+| | v1 | v2 |
+|---|---|---|
+| `signature` | `canonical` | `"predge-attest-v2\n"` + hex sha256 of `canonical` |
+| `envelope_signature` | `C(envelope without envelope_signature)` | `"predge-attest-v2\n"` + hex sha256 of that string |
+| `x-predge-body-signature` | `"predge-body-v1\n"` + raw body | header has `v=2`: `"predge-body-v2\n"` + hex sha256 of the raw body |
+
+The version is read from the envelope (or the header), never guessed: a v1 signature labelled v2 fails, and so does the reverse. `payload.version` is the data schema version and stays `predge-attest-v1` in v2 records.
 
 `canonicalJson(value)` and `verifyWith(backend, ...)` are exported too, so you can plug in another crypto backend.
 
@@ -71,7 +83,7 @@ Format spec: https://data.predge.io/canonicalization.md
 
 ## Tests
 
-`npm test` builds and runs `node:test` suites against a live record fetched from the API (`test/fixtures/`), a tampered copy, a revoked key (the published `13fa3d18a369e6c7` entry and a generated keypair), malformed input, the body signature and the CLI.
+`npm test` builds and runs `node:test` suites against two live records fetched from the API (`test/fixtures/`, one per signature version), tampered payloads and versions, swapped signature schemes, an unknown key, a revoked key (the published `13fa3d18a369e6c7` entry and a generated keypair), malformed input, the body signature and the CLI.
 
 ## License
 
